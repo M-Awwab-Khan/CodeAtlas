@@ -5,12 +5,12 @@ Vite + React 19 + TypeScript SPA using TanStack Router (file-based routing), Tan
 ## Development
 
 ```bash
-npm install
+pnpm install
 cp .env.example .env.local
-npm run dev
+pnpm dev
 ```
 
-The dev server runs at http://localhost:5173. Route files live in `src/routes/`; the route tree is generated to `src/routeTree.gen.ts` automatically by the Vite plugin on `dev`/`build` (or manually via `npm run generate-routes`).
+The dev server runs at http://localhost:5173. Route files live in `src/routes/`; the route tree is generated to `src/routeTree.gen.ts` automatically by the Vite plugin on `dev`/`build` (or manually via `pnpm generate-routes`).
 
 ## Conventions
 

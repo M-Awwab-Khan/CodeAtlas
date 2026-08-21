@@ -32,7 +32,7 @@ The full product contract lives in [`docs/CodeAtlas_Spec_v2.md`](docs/CodeAtlas_
 | Backend | FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic v2 |
 | Database | Neon Postgres with `pgvector` (HNSW) and `tsvector` FTS |
 | Auth | Custom JWT auth (PyJWT + argon2 via pwdlib) |
-| Tooling | uv (Python), npm (Node), ruff, oxlint, pytest |
+| Tooling | uv (Python), pnpm (Node), ruff, oxlint, pytest |
 
 ## Repository layout
 
@@ -71,7 +71,7 @@ CodeAtlas/
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org) ≥ 20.19 (22 recommended) and npm
+- [Node.js](https://nodejs.org) ≥ 20.19 (22 recommended) and [pnpm](https://pnpm.io) ≥ 10
 - [uv](https://docs.astral.sh/uv/) — Python package/project manager
 - A [Neon](https://neon.tech) project (Postgres with the `pgvector` extension enabled)
 
@@ -98,9 +98,9 @@ uv run fastapi dev               # http://localhost:8000 (docs at /docs)
 ```bash
 cd frontend
 
-npm install
+pnpm install
 cp .env.example .env.local       # point VITE_API_BASE_URL at the backend if needed
-npm run dev                      # http://localhost:5173
+pnpm dev                         # http://localhost:5173
 ```
 
 ## Scripts
@@ -112,9 +112,9 @@ npm run dev                      # http://localhost:5173
 | backend | `uv run alembic revision --autogenerate -m "..."` | Generate a migration from models |
 | backend | `uv run pytest` | Run tests |
 | backend | `uv run ruff check --fix . && uv run ruff format .` | Lint + format |
-| frontend | `npm run dev` | Vite dev server |
-| frontend | `npm run build` | Generate route tree, typecheck, production build |
-| frontend | `npm run lint` | oxlint |
+| frontend | `pnpm dev` | Vite dev server |
+| frontend | `pnpm build` | Generate route tree, typecheck, production build |
+| frontend | `pnpm lint` | oxlint |
 
 ## Environment variables
 
