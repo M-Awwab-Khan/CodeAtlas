@@ -34,7 +34,9 @@ class DocsState(TypedDict, total=False):
 
 
 async def _doc_model() -> str:
-    return settings.gemini_chat_model
+    if settings.llm_provider == "nvidia":
+        return f"nvidia/{settings.nvidia_model}"
+    return f"gemini/{settings.gemini_chat_model}"
 
 
 async def plan_node(state: DocsState) -> dict[str, Any]:
@@ -80,6 +82,9 @@ async def generate_node(state: DocsState) -> dict[str, Any]:
     repo_id = uuid.UUID(state["repo_id"])
     commit_sha = state["commit_sha"]
     targets = state.get("targets")
+    generated = 0
+    failed = 0
+    errors: list[str] = []
 
     async with session_factory() as db:
         rows = (
@@ -96,6 +101,7 @@ async def generate_node(state: DocsState) -> dict[str, Any]:
                 continue
 
             planned = PlannedSection(slug=section.slug, title=section.title)
+            section_id = section.id
             try:
                 content_md, hits, citations, low_confidence = await generate_section_content(
                     db, repo_id, state["full_name"], planned, chapter.title
@@ -144,13 +150,39 @@ async def generate_node(state: DocsState) -> dict[str, Any]:
                 section.input_digest = digest
                 section.generator = f"codeatlas/{await _doc_model()}"
                 await db.commit()
-            except Exception:
+                generated += 1
+            except Exception as error:
                 await db.rollback()
-                section = await db.get(DocSection, section.id)
-                section.state = "failed"
-                await db.commit()
+                failed += 1
+                errors.append(f"{section.slug}: {str(error)[:150]}")
 
-    return {}
+                if "RESOURCE_EXHAUSTED" in str(error) or "429" in str(error):
+                    errors.append("quota exhausted — remaining sections deferred")
+                    await _defer_remaining(db, repo_id, targets)
+                    break
+
+                section = await db.get(DocSection, section_id)
+                if section is not None:
+                    section.state = "failed"
+                    await db.commit()
+
+    return {"generated": generated, "failed": failed, "errors": errors}
+
+
+async def _defer_remaining(db, repo_id: uuid.UUID, targets) -> None:
+    """Mark untouched placeholder sections as stale so a later sync picks them up."""
+    placeholders = (
+        await db.scalars(
+            select(DocSection).where(
+                DocSection.repo_id == repo_id,
+                DocSection.state == "regenerating",
+            )
+        )
+    ).all()
+    for s in placeholders:
+        s.state = "stale"
+    if placeholders:
+        await db.commit()
 
 
 async def commit_node(state: DocsState) -> dict[str, Any]:

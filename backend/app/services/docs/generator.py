@@ -4,8 +4,6 @@
 import hashlib
 import re
 
-from google import genai
-from google.genai import types as genai_types
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,13 +12,15 @@ from app.models import Chunk
 from app.services.chat import CITATION_RE, verify_citations
 from app.services.docs.planner import PlannedSection
 from app.services.embeddings import EmbeddingClient
+from app.services.llm import get_chat_model
 from app.services.retrieval import RetrievalHit, hybrid_search
 
 WRITER_SYSTEM = """You write one documentation section about a code repository.
 
 Rules:
 - Open with a 1-2 sentence summary of the section before any detail.
-- Ground every claim solely in the retrieved context; cite locations as [[file:start-end]].
+- Ground every claim solely in the retrieved context; cite locations as [[path:start-end]].
+  Never add prefixes like "file:" inside the brackets — the format is exactly [[src/app.py:12-40]].
 - Every section MUST contain at least one citation.
 - Code excerpts at most 15 lines, each followed by a citation to the full location.
 - Paragraphs at most 5 sentences. Headings sentence case, no deeper than ###.
@@ -113,7 +113,7 @@ async def generate_section_content(
     ).all()
     line_counts = {path: count for path, count in file_rows}
 
-    gemini = genai.Client(api_key=settings.gemini_api_key)
+    llm = get_chat_model().bind(temperature=0.2)
     user_prompt = (
         f"Write the '{section.title}' section of the '{chapter_title}' chapter.\n\n"
         f"{('Focus files: ' + ', '.join(section.anchors)) if section.anchors else ''}\n\n"
@@ -131,15 +131,13 @@ async def generate_section_content(
                 + "\n".join(f"- {v}" for v in violations)
                 + "\n\nFix them. Cite only locations that appear verbatim in the retrieved context."
             )
-        response = await gemini.aio.models.generate_content(
-            model=settings.gemini_chat_model,
-            contents=[{"role": "user", "parts": [{"text": user_prompt + extra}]}],
-            config=genai_types.GenerateContentConfig(
-                system_instruction=WRITER_SYSTEM,
-                temperature=0.2,
-            ),
+        response = await llm.ainvoke(
+            [
+                ("system", WRITER_SYSTEM),
+                ("user", user_prompt + extra),
+            ]
         )
-        raw_text = (response.text or "").strip()
+        raw_text = (response.content or "").strip()
 
         cleaned, verified_citations, had_invalid = verify_citations(raw_text, hits, line_counts)
         violations = check_readability(cleaned)

@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 768
     gemini_chat_model: str = "gemini-3.6-flash"
 
+    llm_provider: str = "gemini"
+    nvidia_api_key: str = ""
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_model: str = "moonshotai/kimi-k3"
+
     docs_retrieval_limit: int = 12
     docs_section_word_limit: int = 900
 

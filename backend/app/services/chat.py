@@ -5,16 +5,19 @@ confidence labelling (spec sections 9.1-9.2, 10.1 stage A skipped in phase 1,
 import re
 import time
 import uuid
+from typing import Any
 
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import ChatMessage, ChatSession
 from app.services.embeddings import EmbeddingClient
+from app.services.llm import chunk_text, get_chat_model
 from app.services.retrieval import RetrievalHit, hybrid_search
 
-CITATION_RE = re.compile(r"\[\[([^\]\[:]+):(\d+)-(\d+)\]\]")
+CITATION_RE = re.compile(r"\[\[(?:[a-z]+:)?([^\[\]:]+):(\d+)-(\d+)\]\]")
 
 SCORE_FLOOR = 0.008
 GROUNDED_MIN = 0.02
@@ -24,8 +27,9 @@ MAX_HISTORY_TURNS = 8
 SYSTEM_PROMPT = """You answer questions about a code repository.
 Rules:
 - Ground every claim solely in the retrieved context below.
-- Cite the exact location for each claim using [[file/path:start-end]].
-- If the context is insufficient, say so plainly and name the closest file. Never speculate.
+- Cite the exact location for each claim as [[path:start-end]] — never write
+  prefixes like "file:" inside the brackets.
+- If the context is insufficient, say so plainly and name the closest file. Do not speculate.
 - Keep answers short: a one-sentence summary first, then detail."""
 
 
@@ -96,8 +100,6 @@ async def stream_answer(
     question: str,
     send,
 ):
-    from google import genai
-    from google.genai import types as genai_types
 
     from app.models import RepoFile, Repository
 
@@ -129,28 +131,22 @@ async def stream_answer(
             .limit(MAX_HISTORY_TURNS * 2)
         )
     ).all()
-    history = [
-        {"role": "user" if m.role == "user" else "model", "parts": [{"text": m.content}]}
-        for m in reversed(history_rows)
-    ]
+    messages: list[Any] = [SystemMessage(content=SYSTEM_PROMPT)]
+    for m in reversed(history_rows):
+        if m.role == "user":
+            messages.append(HumanMessage(content=m.content))
+        else:
+            messages.append(AIMessage(content=m.content))
+    messages.append(HumanMessage(content=_user_prompt(question, hits)))
 
-    contents = [*history, {"role": "user", "parts": [{"text": _user_prompt(question, hits)}]}]
-
-    gemini = genai.Client(api_key=settings.gemini_api_key)
+    llm = get_chat_model().bind(temperature=0.1)
     collected: list[str] = []
     try:
-        stream = await gemini.aio.models.generate_content_stream(
-            model=settings.gemini_chat_model,
-            contents=contents,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                temperature=0.1,
-            ),
-        )
-        async for chunk in stream:
-            if chunk.text:
-                collected.append(chunk.text)
-                await send({"type": "token", "text": chunk.text})
+        async for chunk in llm.astream(messages):
+            text = chunk_text(chunk)
+            if text:
+                collected.append(text)
+                await send({"type": "token", "text": text})
     except Exception as error:
         await send({"type": "error", "code": "generation_failed", "message": str(error)[:200]})
         return

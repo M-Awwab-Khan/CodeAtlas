@@ -4,14 +4,12 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from google import genai
-from google.genai import types as genai_types
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.models import Chunk, RepoFile
 from app.services.docs.importance import rank_files
+from app.services.llm import get_chat_model
 
 FRAMEWORK_HINTS = {
     "fastapi": "FastAPI",
@@ -181,18 +179,14 @@ async def plan_chapters(db: AsyncSession, repo_id, full_name: str) -> list[Plann
     shape = await collect_repo_shape(db, repo_id, full_name)
 
     try:
-        client = genai.Client(api_key=settings.gemini_api_key)
-        response = await client.aio.models.generate_content(
-            model=settings.gemini_chat_model,
-            contents=[
-                PLANNER_PROMPT.format(
-                    shape_json=json.dumps(shape, indent=1),
-                    max_features=MAX_FEATURE_CHAPTERS,
-                )
-            ],
-            config=genai_types.GenerateContentConfig(temperature=0.2),
+        llm = get_chat_model().bind(temperature=0.2)
+        response = await llm.ainvoke(
+            PLANNER_PROMPT.format(
+                shape_json=json.dumps(shape, indent=1),
+                max_features=MAX_FEATURE_CHAPTERS,
+            )
         )
-        raw = (response.text or "").strip()
+        raw = (response.content or "").strip()
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
         parsed = json.loads(raw)
         chapters = _validate_plan(parsed["chapters"])

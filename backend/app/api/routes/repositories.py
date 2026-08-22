@@ -94,7 +94,7 @@ async def get_repository(repo_id: uuid.UUID, current_user: CurrentUser, db: DBSe
     return status_response
 
 
-@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_repository(repo_id: uuid.UUID, current_user: CurrentUser, db: DBSession):
     repo = await _get_owned_repo(repo_id, current_user, db)
     await db.delete(repo)
@@ -102,7 +102,12 @@ async def delete_repository(repo_id: uuid.UUID, current_user: CurrentUser, db: D
 
 
 @router.post("/{repo_id}/sync", status_code=status.HTTP_202_ACCEPTED)
-async def trigger_sync(repo_id: uuid.UUID, current_user: CurrentUser, db: DBSession):
+async def trigger_sync(
+    repo_id: uuid.UUID,
+    current_user: CurrentUser,
+    db: DBSession,
+    force: bool = False,
+):
     repo = await _get_owned_repo(repo_id, current_user, db)
     if repo.sync_state in ("queued", "syncing"):
         raise HTTPException(
@@ -112,7 +117,8 @@ async def trigger_sync(repo_id: uuid.UUID, current_user: CurrentUser, db: DBSess
 
     repo.sync_state = "queued"
     await db.commit()
-    asyncio.create_task(index_repository(repo.id, "manual"))
+    trigger = "repair" if force else "manual"
+    asyncio.create_task(index_repository(repo.id, trigger))
     return {"state": "queued"}
 
 

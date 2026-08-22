@@ -102,12 +102,7 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         head_sha = await fetch_head_sha(client, repo.full_name, repo.default_branch)
 
     if head_sha == repo.indexed_commit_sha and trigger != "repair":
-        await db.execute(
-            update(Repository)
-            .where(Repository.id == repo_id)
-            .values(sync_state="idle", sync_error=None)
-        )
-        await db.commit()
+        await _run_pending_docs_if_any(db, repo_id, trigger)
         return
 
     tarball_path = workspace / f"{repo_id}-{head_sha[:12]}.tar.gz"
@@ -283,6 +278,39 @@ async def _activate(db: AsyncSession, repo_id: uuid.UUID, snapshot_id: uuid.UUID
         .values(indexed_commit_sha=sha, sync_state="syncing")
     )
     await db.commit()
+
+
+async def _run_pending_docs_if_any(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None:
+    """Same-commit sync: skip re-indexing, but finish any incomplete docs."""
+    from sqlalchemy import func as sa_func
+
+    from app.models import DocSection
+    from app.services.docs.graph import run_docs_generation
+
+    pending = await db.scalar(
+        select(sa_func.count(DocSection.id)).where(
+            DocSection.repo_id == repo_id,
+            DocSection.state.in_(("stale", "regenerating", "failed")),
+        )
+    )
+    active_snapshot_id = await db.scalar(
+        select(Snapshot.id).where(Snapshot.repo_id == repo_id, Snapshot.status == "active")
+    )
+
+    if not pending or not active_snapshot_id:
+        await db.execute(
+            update(Repository)
+            .where(Repository.id == repo_id)
+            .values(sync_state="idle", sync_error=None)
+        )
+        await db.commit()
+        return
+
+    try:
+        await run_docs_generation(repo_id, active_snapshot_id, "manual")
+    except Exception:
+        await db.rollback()
+    await _finish_sync(db, repo_id)
 
 
 async def _finish_sync(db: AsyncSession, repo_id: uuid.UUID) -> None:
