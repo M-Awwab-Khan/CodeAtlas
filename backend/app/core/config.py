@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 768
     gemini_chat_model: str = "gemini-3.6-flash"
 
+    docs_retrieval_limit: int = 12
+    docs_section_word_limit: int = 900
+
     workspace_dir: str = ".codeatlas-work"
     github_token: str = ""
     max_file_bytes: int = 400 * 1024

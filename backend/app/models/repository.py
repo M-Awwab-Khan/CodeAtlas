@@ -10,9 +10,7 @@ from app.models.base import Base, TimestampMixin
 class Repository(TimestampMixin, Base):
     __tablename__ = "repositories"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     provider: Mapped[str] = mapped_column(Text(), nullable=False, default="github")
     full_name: Mapped[str | None] = mapped_column(Text())

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, chat, health, repositories, search, webhooks
+from app.api.routes import auth, chat, docs, health, repositories, search, webhooks
 from app.core.config import settings
 from app.core.db import engine
 
@@ -39,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(repositories.router)
     app.include_router(search.router)
     app.include_router(chat.router)
+    app.include_router(docs.router)
     app.include_router(webhooks.router)
 
     return app

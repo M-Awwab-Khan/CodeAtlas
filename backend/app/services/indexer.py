@@ -146,6 +146,15 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         snapshot.chunks_reused = len(reused_vectors)
         snapshot.chunks_embedded = embedded_count
         await _activate(db, repo_id, snapshot.id, head_sha)
+
+        from app.services.docs.graph import run_docs_generation
+
+        try:
+            await run_docs_generation(repo_id, snapshot.id, trigger)
+        except Exception:
+            await db.rollback()
+
+        await _finish_sync(db, repo_id)
     finally:
         if extract_root:
             shutil.rmtree(extract_root, ignore_errors=True)
@@ -260,6 +269,8 @@ async def _embed_missing(db: AsyncSession, drafts, reuse_map) -> int:
 
 
 async def _activate(db: AsyncSession, repo_id: uuid.UUID, snapshot_id: uuid.UUID, sha: str) -> None:
+    """Stage 8 snapshot swap. Keeps sync_state='syncing' — doc generation
+    owns the final transition to idle (§12.2 lifecycle)."""
     await db.execute(
         update(Snapshot)
         .where(Snapshot.repo_id == repo_id, Snapshot.status == "active")
@@ -269,6 +280,16 @@ async def _activate(db: AsyncSession, repo_id: uuid.UUID, snapshot_id: uuid.UUID
     await db.execute(
         update(Repository)
         .where(Repository.id == repo_id)
-        .values(indexed_commit_sha=sha, sync_state="idle", sync_error=None)
+        .values(indexed_commit_sha=sha, sync_state="syncing")
+    )
+    await db.commit()
+
+
+async def _finish_sync(db: AsyncSession, repo_id: uuid.UUID) -> None:
+    await db.rollback()
+    await db.execute(
+        update(Repository)
+        .where(Repository.id == repo_id)
+        .values(sync_state="idle", sync_error=None)
     )
     await db.commit()
