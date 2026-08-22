@@ -1,5 +1,7 @@
+import re
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +20,26 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60 * 24 * 7
 
     cors_origins: list[str] = ["http://localhost:5173"]
+
+    gemini_api_key: str = ""
+    gemini_embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
+    gemini_chat_model: str = "gemini-3.6-flash"
+
+    workspace_dir: str = ".codeatlas-work"
+    github_token: str = ""
+    max_file_bytes: int = 400 * 1024
+    embed_batch_size: int = 100
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        if value.startswith("postgresql://"):
+            value = value.replace("postgresql://", "postgresql+asyncpg://", 1)
+            value = re.sub(r"([?&])sslmode=", r"\1ssl=", value)
+            value = re.sub(r"[?&]channel_binding=[^&]+", "", value)
+            value = value.replace("?&", "?")
+        return value
 
 
 @lru_cache

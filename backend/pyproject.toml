@@ -7,13 +7,17 @@ dependencies = [
     "alembic>=1.19.1",
     "asyncpg>=0.31.0",
     "fastapi[standard]>=0.141.1",
+    "google-genai>=2.19.0",
     "httpx>=0.28.1",
+    "pathspec>=1.1.1",
     "pgvector>=0.5.0",
     "pwdlib[argon2]>=0.3.1",
     "pydantic-settings>=2.15.0",
     "pyjwt>=2.13.0",
     "sqlalchemy[asyncio]>=2.0.52",
     "structlog>=26.1.0",
+    "tree-sitter>=0.26.0",
+    "tree-sitter-language-pack>=1.14.3",
 ]
 
 [dependency-groups]

@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Runtime workspace (downloaded tarballs, extracted repos)
+.codeatlas-work/
+
 # Python
 __pycache__/
 *.py[cod]
