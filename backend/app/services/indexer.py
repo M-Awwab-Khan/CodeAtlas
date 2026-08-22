@@ -1,6 +1,5 @@
-"""Full-index pipeline: ingestion, chunking, hash-reuse, embedding, and the
-transactional snapshot activation that keeps readers consistent (spec sections
-5, 6, 7.4 stages 1-4 and 8, I-1, I-12)."""
+"""Sync pipeline: full rebuilds and the diff-driven incremental cascade
+(spec sections 5-7.4 stages 1-8, I-1, I-11 through I-15)."""
 
 import asyncio
 import shutil
@@ -9,15 +8,19 @@ import uuid
 from pathlib import Path
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.db import session_factory
-from app.models import Chunk, RepoFile, Repository, Snapshot
+from app.models import Chunk, RepoFile, Repository, Snapshot, Symbol, SymbolReference
 from app.services.chunking.engine import ChunkAssembler
+from app.services.chunking.grammars import detect_language
+from app.services.chunking.regions import RegionExtractor
 from app.services.embeddings import EmbeddingClient
 from app.services.ingestion.walker import FileSelector, extract_tarball
+from app.services.sync.diff import DiffUnavailable, resolve_diff
+from app.services.sync.reconcile import ActiveChunkInfo, DraftInfo, plan_reconciliation
 
 _repo_locks: dict[str, asyncio.Lock] = {}
 
@@ -105,6 +108,24 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         await _run_pending_docs_if_any(db, repo_id, trigger)
         return
 
+    base_sha = repo.indexed_commit_sha
+    changes = None
+    if base_sha and trigger not in ("initial", "repair"):
+        async with _github_client() as client:
+            try:
+                changes = await resolve_diff(
+                    client,
+                    repo.full_name,
+                    base_sha,
+                    head_sha,
+                    settings.compare_api_file_cap,
+                )
+            except DiffUnavailable:
+                trigger = "repair"
+                changes = None
+        if changes is not None and changes.truncated:
+            changes = None
+
     tarball_path = workspace / f"{repo_id}-{head_sha[:12]}.tar.gz"
     async with _github_client() as client:
         await download_tarball(client, repo.full_name, repo.default_branch, tarball_path)
@@ -115,7 +136,7 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         commit_sha=head_sha,
         parent_snapshot_id=None,
         status="building",
-        trigger=trigger,
+        trigger=trigger if changes is None else f"{trigger}+diff",
     )
     db.add(snapshot)
     await db.flush()
@@ -126,20 +147,42 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
 
         selector = FileSelector(max_file_bytes=settings.max_file_bytes)
         selected = selector.select(extract_root, files)
+        selected_map = {item.path: item for item in selected}
 
-        await _replace_repo_files(db, repo_id, snapshot.id, selected)
+        if changes is None:
+            stats = await _apply_full_rebuild(db, repo_id, snapshot.id, selected, repo.full_name)
+            symbol_scope = set(selected_map.keys())
+            symbol_contents = dict(selected_map.items()) and {
+                p: item.content for p, item in selected_map.items()
+            }
+        else:
+            stats = await _apply_incremental(
+                db,
+                repo_id,
+                snapshot.id,
+                changes,
+                selected_map,
+                repo.full_name,
+            )
+            symbol_scope = stats["touched_paths"]
+            symbol_contents = {
+                p: item.content for p, item in selected_map.items() if p in symbol_scope
+            }
 
-        assembler = ChunkAssembler(str(repo_id), repo.full_name)
-        drafts = []
-        for item in selected:
-            drafts.extend(assembler.assemble(item.path, item.content))
+        snapshot.files_added = stats["files_added"]
+        snapshot.files_modified = stats["files_modified"]
+        snapshot.files_deleted = stats["files_deleted"]
+        snapshot.chunks_reused = stats["chunks_reused"]
+        snapshot.chunks_embedded = stats["chunks_embedded"]
 
-        reused_vectors = await _retire_and_reuse(db, repo_id, snapshot.id, drafts)
-        embedded_count = await _embed_missing(db, drafts, reused_vectors)
+        await _refresh_symbols(
+            db,
+            repo_id,
+            snapshot.id,
+            symbol_contents,
+            symbol_scope,
+        )
 
-        snapshot.files_added = len(selected)
-        snapshot.chunks_reused = len(reused_vectors)
-        snapshot.chunks_embedded = embedded_count
         await _activate(db, repo_id, snapshot.id, head_sha)
 
         from app.services.docs.graph import run_docs_generation
@@ -156,8 +199,126 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         tarball_path.unlink(missing_ok=True)
 
 
-async def _replace_repo_files(db, repo_id, snapshot_id, selected) -> None:
-    await db.execute(RepoFile.__table__.delete().where(RepoFile.__table__.c.repo_id == repo_id))
+async def _assemble_selected(
+    repo_id: uuid.UUID, full_name: str, selected_map: dict[str, object], paths: set[str]
+) -> list:
+    assembler = ChunkAssembler(str(repo_id), full_name)
+    drafts: list = []
+    for path in sorted(paths):
+        item = selected_map.get(path)
+        if item is not None:
+            drafts.extend(assembler.assemble(path, item.content))
+    return drafts
+
+
+async def _apply_full_rebuild(
+    db: AsyncSession,
+    repo_id: uuid.UUID,
+    snapshot_id: uuid.UUID,
+    selected,
+    full_name: str,
+) -> dict:
+    await _replace_repo_files(db, repo_id, selected)
+
+    drafts = await _assemble_selected(
+        repo_id, full_name, {item.path: item for item in selected}, {i.path for i in selected}
+    )
+
+    await db.execute(
+        update(Chunk)
+        .where(Chunk.repo_id == repo_id, Chunk.retired_at_snapshot.is_(None))
+        .values(retired_at_snapshot=snapshot_id)
+    )
+    reuse_map = await _insert_chunks(db, repo_id, snapshot_id, drafts)
+    embedded = await _embed_missing(db, drafts, reuse_map)
+
+    return {
+        "files_added": len(selected),
+        "files_modified": 0,
+        "files_deleted": 0,
+        "chunks_reused": len(reuse_map),
+        "chunks_embedded": embedded,
+        "touched_paths": {item.path for item in selected},
+    }
+
+
+async def _apply_incremental(
+    db: AsyncSession,
+    repo_id: uuid.UUID,
+    snapshot_id: uuid.UUID,
+    changes,
+    selected_map: dict[str, object],
+    full_name: str,
+) -> dict:
+    affected = changes.changed_paths | changes.retired_paths
+
+    active_rows = (
+        await db.execute(
+            select(Chunk.chunk_key, Chunk.file_path, Chunk.content_hash).where(
+                Chunk.repo_id == repo_id,
+                Chunk.retired_at_snapshot.is_(None),
+                Chunk.file_path.in_(affected),
+            )
+        )
+    ).all()
+    active_infos = [ActiveChunkInfo(k, f, h) for k, f, h in active_rows]
+
+    parseable = changes.changed_paths & set(selected_map.keys())
+    drafts = await _assemble_selected(repo_id, full_name, selected_map, parseable)
+    draft_infos = [DraftInfo(d.chunk_key, d.file_path, d.content_hash) for d in drafts]
+
+    plan = plan_reconciliation(changes, active_infos, draft_infos)
+
+    if plan.retire_keys:
+        await db.execute(
+            update(Chunk)
+            .where(Chunk.repo_id == repo_id, Chunk.chunk_key.in_(plan.retire_keys))
+            .values(retired_at_snapshot=snapshot_id)
+        )
+    if plan.touch_keys:
+        await db.execute(
+            update(Chunk)
+            .where(Chunk.repo_id == repo_id, Chunk.chunk_key.in_(plan.touch_keys))
+            .values(last_seen_snapshot=snapshot_id)
+        )
+
+    inserts = [d for d in drafts if d.chunk_key in {i.chunk_key for i in plan.insert_drafts}]
+    reuse_map = await _insert_chunks(db, repo_id, snapshot_id, inserts)
+    embedded = await _embed_missing(db, inserts, reuse_map)
+
+    if changes.retired_paths:
+        await db.execute(
+            delete(RepoFile).where(
+                RepoFile.repo_id == repo_id, RepoFile.path.in_(changes.retired_paths)
+            )
+        )
+    for path in sorted(parseable):
+        await db.execute(delete(RepoFile).where(RepoFile.repo_id == repo_id, RepoFile.path == path))
+        item = selected_map[path]
+        db.add(
+            RepoFile(
+                repo_id=repo_id,
+                path=item.path,
+                content_sha256=item.content_sha256,
+                content=item.content,
+                byte_size=item.byte_size,
+                line_count=item.line_count,
+            )
+        )
+
+    touched = changes.changed_paths & set(selected_map.keys())
+    return {
+        "files_added": len(changes.added) + len(changes.renamed),
+        "files_modified": len(changes.modified),
+        "files_deleted": len(changes.deleted) + len(changes.renamed),
+        "chunks_reused": len(reuse_map),
+        "chunks_embedded": embedded,
+        "touched_paths": touched | changes.retired_paths,
+    }
+
+
+async def _replace_repo_files(db, repo_id, selected) -> None:
+    await db.execute(delete(RepoFile).where(RepoFile.repo_id == repo_id))
     for item in selected:
         db.add(
             RepoFile(
@@ -171,15 +332,9 @@ async def _replace_repo_files(db, repo_id, snapshot_id, selected) -> None:
         )
 
 
-async def _retire_and_reuse(
+async def _insert_chunks(
     db: AsyncSession, repo_id: uuid.UUID, snapshot_id: uuid.UUID, drafts
 ) -> dict[str, list[float]]:
-    await db.execute(
-        update(Chunk)
-        .where(Chunk.repo_id == repo_id, Chunk.retired_at_snapshot.is_(None))
-        .values(retired_at_snapshot=snapshot_id)
-    )
-
     hashes = {d.content_hash for d in drafts}
     reuse_map: dict[str, list[float]] = {}
     if hashes:
@@ -196,11 +351,11 @@ async def _retire_and_reuse(
             if embedding is not None and content_hash_value not in reuse_map:
                 reuse_map[content_hash_value] = list(embedding)
 
-    seen_keys: set[str] = set()
+    seen: set[str] = set()
     for draft in drafts:
-        if draft.chunk_key in seen_keys:
+        if draft.chunk_key in seen:
             continue
-        seen_keys.add(draft.chunk_key)
+        seen.add(draft.chunk_key)
         db.add(
             Chunk(
                 repo_id=repo_id,
@@ -263,6 +418,96 @@ async def _embed_missing(db: AsyncSession, drafts, reuse_map) -> int:
     return len(params)
 
 
+async def _refresh_symbols(
+    db: AsyncSession,
+    repo_id: uuid.UUID,
+    snapshot_id: uuid.UUID,
+    file_contents: dict[str, str],
+    scope_paths: set[str],
+) -> None:
+    """Stage 5-lite: definition rows for changed files plus naive name-match
+    references (explicitly approximate per spec section 4.3)."""
+    scope = sorted(scope_paths)
+    if not scope:
+        return
+
+    await db.execute(
+        delete(SymbolReference).where(
+            SymbolReference.repo_id == repo_id,
+            SymbolReference.referencing_file.in_(scope),
+        )
+    )
+    await db.execute(delete(Symbol).where(Symbol.repo_id == repo_id, Symbol.file_path.in_(scope)))
+
+    defined: dict[str, list[Symbol]] = {}
+    for path in scope:
+        content = file_contents.get(path)
+        if content is None:
+            continue
+        language = detect_language(path)
+        if (
+            language is None
+            or language
+            not in __import__("app.services.chunking.grammars", fromlist=["SPECS"]).SPECS
+        ):
+            continue
+        try:
+            regions = RegionExtractor().extract(language, content.encode("utf-8"))
+        except Exception:
+            continue
+        for region in regions:
+            symbol = Symbol(
+                repo_id=repo_id,
+                name=region.name,
+                symbol_path=region.symbol_path,
+                kind=region.kind,
+                file_path=path,
+                start_line=region.start_line,
+                end_line=region.end_line,
+                is_exported=region.exported,
+                snapshot_id=snapshot_id,
+            )
+            db.add(symbol)
+            defined.setdefault(region.name, []).append(symbol)
+    await db.flush()
+
+    if not defined:
+        await db.commit()
+        return
+
+    import re as regex_module
+
+    patterns = {name: regex_module.compile(rf"\b{regex_module.escape(name)}\b") for name in defined}
+    reference_cap = 500
+    inserted = 0
+    for other_path, content in file_contents.items():
+        if inserted >= reference_cap:
+            break
+        for line_no, line in enumerate(content.split("\n"), start=1):
+            for name, pattern in patterns.items():
+                if inserted >= reference_cap:
+                    break
+                if not pattern.search(line):
+                    continue
+                for symbol in defined[name]:
+                    if (
+                        symbol.file_path == other_path
+                        and symbol.start_line <= line_no <= symbol.end_line
+                    ):
+                        continue
+                    db.add(
+                        SymbolReference(
+                            repo_id=repo_id,
+                            symbol_id=symbol.id,
+                            referencing_file=other_path,
+                            line=line_no,
+                            snapshot_id=snapshot_id,
+                        )
+                    )
+                    inserted += 1
+    await db.commit()
+
+
 async def _activate(db: AsyncSession, repo_id: uuid.UUID, snapshot_id: uuid.UUID, sha: str) -> None:
     """Stage 8 snapshot swap. Keeps sync_state='syncing' — doc generation
     owns the final transition to idle (§12.2 lifecycle)."""
@@ -276,6 +521,16 @@ async def _activate(db: AsyncSession, repo_id: uuid.UUID, snapshot_id: uuid.UUID
         update(Repository)
         .where(Repository.id == repo_id)
         .values(indexed_commit_sha=sha, sync_state="syncing")
+    )
+    await db.commit()
+
+
+async def _finish_sync(db: AsyncSession, repo_id: uuid.UUID) -> None:
+    await db.rollback()
+    await db.execute(
+        update(Repository)
+        .where(Repository.id == repo_id)
+        .values(sync_state="idle", sync_error=None)
     )
     await db.commit()
 
@@ -313,11 +568,16 @@ async def _run_pending_docs_if_any(db: AsyncSession, repo_id: uuid.UUID, trigger
     await _finish_sync(db, repo_id)
 
 
-async def _finish_sync(db: AsyncSession, repo_id: uuid.UUID) -> None:
-    await db.rollback()
-    await db.execute(
-        update(Repository)
-        .where(Repository.id == repo_id)
-        .values(sync_state="idle", sync_error=None)
-    )
-    await db.commit()
+async def reap_interrupted_syncs() -> None:
+    """Startup reaper: single-worker beta assumption — any 'building' snapshot
+    at boot belongs to a dead process (spec section 14, worker crash row)."""
+    async with session_factory() as db:
+        await db.execute(
+            update(Snapshot).where(Snapshot.status == "building").values(status="failed")
+        )
+        await db.execute(
+            update(Repository)
+            .where(Repository.sync_state.in_(("syncing", "queued")))
+            .values(sync_state="idle", sync_error="interrupted by restart — re-sync to retry")
+        )
+        await db.commit()

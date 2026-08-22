@@ -26,6 +26,7 @@ class RepositoryStatus(BaseModel):
     head_commit_sha: str | None = None
     current_sync: CurrentSyncProgress | None = None
     last_sync_at: datetime | None = None
+    webhook_secret: str | None = None
 
     model_config = {"from_attributes": True}
 

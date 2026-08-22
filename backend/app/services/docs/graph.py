@@ -95,6 +95,9 @@ async def generate_node(state: DocsState) -> dict[str, Any]:
                 .order_by(DocChapter.ordering, DocSection.ordering)
             )
         ).all()
+        # Stage 7 dependency order: overview last — it may summarise the
+        # other sections (§7.4).
+        rows.sort(key=lambda pair: (pair[1].kind == "overview", pair[1].ordering))
 
         for section, chapter in rows:
             if targets is not None and f"{chapter.slug}/{section.slug}" not in targets:

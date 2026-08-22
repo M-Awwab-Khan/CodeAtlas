@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
@@ -40,6 +41,7 @@ async def connect_repository(
         provider="github",
         full_name=payload.full_name,
         default_branch=payload.default_branch,
+        webhook_secret=secrets.token_hex(32),
         sync_state="queued",
     )
     db.add(repo)

@@ -11,6 +11,9 @@ from app.core.db import engine
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    from app.services.indexer import reap_interrupted_syncs
+
+    await reap_interrupted_syncs()
     yield
     await engine.dispose()
 

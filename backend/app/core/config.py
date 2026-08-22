@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     docs_retrieval_limit: int = 12
     docs_section_word_limit: int = 900
 
+    sync_debounce_seconds: int = 90
+    sync_min_interval_seconds: int = 0
+    compare_api_file_cap: int = 300
+
     workspace_dir: str = ".codeatlas-work"
     github_token: str = ""
     max_file_bytes: int = 400 * 1024

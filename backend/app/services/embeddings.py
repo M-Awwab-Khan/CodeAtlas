@@ -50,7 +50,14 @@ class EmbeddingClient:
                 return [e.values for e in response.embeddings]
             except Exception as error:
                 last_error = error
+                message = str(error)
+                if "RESOURCE_EXHAUSTED" in message or "429" in message:
+                    raise QuotaExhaustedError(message[:300]) from error
                 if attempt < self._max_retries:
                     await asyncio.sleep(delay)
                     delay *= 2
         raise RuntimeError(f"embedding failed after {self._max_retries} attempts") from last_error
+
+
+class QuotaExhaustedError(RuntimeError):
+    pass
