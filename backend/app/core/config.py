@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 768
     gemini_chat_model: str = "gemini-3.6-flash"
 
+    embedding_provider: str = "gemini"
+    azure_openai_endpoint: str = ""
+    azure_openai_api_key: str = ""
+    azure_openai_api_version: str = "2024-10-21"
+    azure_embedding_deployment: str = "text-embedding-3-small"
+
     llm_provider: str = "gemini"
     nvidia_api_key: str = ""
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"

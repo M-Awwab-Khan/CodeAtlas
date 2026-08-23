@@ -36,9 +36,38 @@ Embeddings are always Gemini (`EMBEDDING_DIMENSIONS=768`). Switching chat
 providers is a one-line env change; the docs pipeline labels generated content
 with the provider used.
 
-Free-tier quota behaviour: when Gemini returns 429, `embeddings.py`
-raises fast and the pipeline degrades (null vectors stay lexical-only; doc
-sections defer as stale instead of hanging).
+### Embedding providers
+
+Embeddings are provider-pluggable behind `services/embeddings.py` via
+`EMBEDDING_PROVIDER`:
+
+| Setting | Values |
+|---|---|
+| `EMBEDDING_PROVIDER` | `gemini` (default) or `azure` |
+| `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` | google-genai direct; retrieval task types used |
+| `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` | Azure AI Foundry / OpenAI resource |
+| `AZURE_EMBEDDING_DEPLOYMENT` | the deployment **name** in AI Foundry |
+| `EMBEDDING_DIMENSIONS` | vector width; default 768 |
+
+The azure backend is LangChain's `AzureOpenAIEmbeddings`; `dimensions`
+truncates text-embedding-3-small (native 1536) to whatever
+`EMBEDDING_DIMENSIONS` is, keeping the pgvector column width stable.
+Both backends share batching, retry with backoff, and quota fast-fail.
+
+**Switching providers invalidates existing dense vectors.** Gemini and OpenAI
+embedding spaces are incompatible even at equal width — after flipping
+`EMBEDDING_PROVIDER`, force a rebuild per repository so every vector comes
+from one model:
+
+```
+POST /repositories/{id}/sync?force=true
+```
+
+Until then dense retrieval degrades quietly while lexical search stays exact.
+
+Quota behaviour: when the active provider returns 429, `embeddings.py` raises
+fast and the pipeline degrades (null vectors stay lexical-only; doc sections
+defer as stale instead of hanging) — identical for both providers.
 
 ### Sync knobs
 
