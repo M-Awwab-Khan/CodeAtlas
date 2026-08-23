@@ -1,6 +1,6 @@
-"""Grounded chat: retrieval, streaming, citation verification, mechanical
-confidence labelling (spec sections 9.1-9.2, 10.1 stage A skipped in phase 1,
-11.1-11.5)."""
+"""Grounded chat: query rewriting, retrieval with graph expansion, streaming,
+citation verification, mechanical confidence labelling
+(spec sections 9.1-9.2, 10.1, 11.1-11.5)."""
 
 import re
 import time
@@ -23,6 +23,17 @@ SCORE_FLOOR = 0.008
 GROUNDED_MIN = 0.02
 SIMILARITY_FLOOR = 0.19
 MAX_HISTORY_TURNS = 8
+REWRITE_HISTORY_TURNS = 4
+
+REWRITE_PROMPT = """Rewrite the user's follow-up question as a standalone
+search query against the codebase. Resolve pronouns and shorthand using the
+conversation history. Reply with ONLY the rewritten query, no quotes or
+explanation. If it is already standalone, repeat it unchanged.
+
+Conversation:
+{history}
+
+Follow-up question: {question}"""
 
 SYSTEM_PROMPT = """You answer questions about a code repository.
 Rules:
@@ -94,6 +105,33 @@ def line_count_map(file_lines: dict[str, int]) -> dict[str, int]:
     return file_lines
 
 
+def _history_block(history: list[ChatMessage], turns: int) -> str:
+    recent = list(reversed(history[: turns * 2]))
+    return "\n".join(f"{m.role}: {m.content}" for m in recent)
+
+
+def needs_rewrite(history_count: int) -> bool:
+    """Stage A (spec 10.1): rewriting is skipped for the first turn."""
+    return history_count > 0
+
+
+async def rewrite_query(question: str, history: list[ChatMessage]) -> str:
+    if not needs_rewrite(len(history)):
+        return question
+    try:
+        llm = get_chat_model().bind(temperature=0.0)
+        response = await llm.ainvoke(
+            REWRITE_PROMPT.format(
+                history=_history_block(history, REWRITE_HISTORY_TURNS),
+                question=question,
+            )
+        )
+        rewritten = (response.content or "").strip().strip('"').strip()
+        return rewritten or question
+    except Exception:
+        return question
+
+
 async def stream_answer(
     db: AsyncSession,
     session: ChatSession,
@@ -107,12 +145,24 @@ async def stream_answer(
     repo = await db.get(Repository, session.repo_id)
 
     await send({"type": "status", "stage": "retrieving"})
+
+    history_rows = (
+        await db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session.id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(MAX_HISTORY_TURNS * 2)
+        )
+    ).all()
+
+    search_query = await rewrite_query(question, history_rows)
+
     client = EmbeddingClient()
     try:
-        query_vector = await client.embed_query(question)
+        query_vector = await client.embed_query(search_query)
     except Exception:
         query_vector = [0.0] * settings.embedding_dimensions
-    hits = await hybrid_search(db, session.repo_id, question, query_vector, limit=12)
+    hits = await hybrid_search(db, session.repo_id, search_query, query_vector, limit=12)
 
     file_rows = (
         await db.execute(
@@ -123,14 +173,6 @@ async def stream_answer(
 
     await send({"type": "status", "stage": "generating"})
 
-    history_rows = (
-        await db.scalars(
-            select(ChatMessage)
-            .where(ChatMessage.session_id == session.id)
-            .order_by(ChatMessage.created_at.desc())
-            .limit(MAX_HISTORY_TURNS * 2)
-        )
-    ).all()
     messages: list[Any] = [SystemMessage(content=SYSTEM_PROMPT)]
     for m in reversed(history_rows):
         if m.role == "user":

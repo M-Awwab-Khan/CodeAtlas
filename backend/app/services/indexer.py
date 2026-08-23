@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 import httpx
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -505,6 +505,32 @@ async def _refresh_symbols(
                         )
                     )
                     inserted += 1
+
+    # Link graph rows to chunks so retrieval stage D can walk edges
+    # (spec section 10.1): definitions resolve by symbol_path, references
+    # by line containment in the referencing file's active chunks.
+    await db.execute(
+        text(
+            """
+            update symbols s set defining_chunk_id = c.id
+            from chunks c
+            where c.repo_id = s.repo_id and s.defining_chunk_id is null
+              and c.file_path = s.file_path and c.retired_at_snapshot is null
+              and c.symbol_path = s.symbol_path
+            """
+        )
+    )
+    await db.execute(
+        text(
+            """
+            update symbol_references r set referencing_chunk_id = c.id
+            from chunks c
+            where c.repo_id = r.repo_id and r.referencing_chunk_id is null
+              and c.file_path = r.referencing_file and c.retired_at_snapshot is null
+              and r.line between c.start_line and c.end_line
+            """
+        )
+    )
     await db.commit()
 
 

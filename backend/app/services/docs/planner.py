@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Chunk, RepoFile
+from app.models import Chunk, RepoFile, Symbol, SymbolReference
+from app.services.docs.churn import refresh_churn
 from app.services.docs.importance import rank_files
 from app.services.llm import get_chat_model
 
@@ -51,7 +52,12 @@ def _slugify(text_value: str) -> str:
     return slug[:60] or "section"
 
 
-async def collect_repo_shape(db: AsyncSession, repo_id, full_name: str) -> dict:
+async def collect_repo_shape(
+    db: AsyncSession,
+    repo_id,
+    full_name: str,
+    branch: str = "main",
+) -> dict:
     file_rows = (
         await db.execute(select(RepoFile.path).where(RepoFile.repo_id == repo_id))
     ).scalars()
@@ -87,7 +93,21 @@ async def collect_repo_shape(db: AsyncSession, repo_id, full_name: str) -> dict:
             if f'"{key}"' in lowered or f'"{key}' in lowered or re.search(rf"\b{key}\b", lowered):
                 frameworks.add(label)
 
-    top_files = [f.path for f in await rank_files(db, repo_id, limit=12)]
+    preliminary = await rank_files(db, repo_id, limit=40)
+    churn_map = await refresh_churn(db, repo_id, full_name, branch, [f.path for f in preliminary])
+    ranked = await rank_files(db, repo_id, limit=30, churn_map=churn_map)
+    top_files = [f.path for f in ranked]
+
+    symbol_rows = (
+        await db.execute(
+            select(Symbol.name, func.count(SymbolReference.id))
+            .join(SymbolReference, SymbolReference.symbol_id == Symbol.id)
+            .where(Symbol.repo_id == repo_id)
+            .group_by(Symbol.name)
+            .order_by(func.count(SymbolReference.id).desc())
+            .limit(12)
+        )
+    ).all()
 
     return {
         "repo": full_name,
@@ -101,6 +121,7 @@ async def collect_repo_shape(db: AsyncSession, repo_id, full_name: str) -> dict:
             if p.split("/")[-1].rsplit(".", 1)[0].lower() in {"main", "app", "index"}
         ][:8],
         "important_files": top_files,
+        "top_symbols": [{"name": name, "references": count} for name, count in symbol_rows],
     }
 
 
@@ -175,8 +196,10 @@ Rules:
 - Section slugs lowercase-kebab, unique within their chapter."""
 
 
-async def plan_chapters(db: AsyncSession, repo_id, full_name: str) -> list[PlannedChapter]:
-    shape = await collect_repo_shape(db, repo_id, full_name)
+async def plan_chapters(
+    db: AsyncSession, repo_id, full_name: str, branch: str = "main"
+) -> list[PlannedChapter]:
+    shape = await collect_repo_shape(db, repo_id, full_name, branch=branch)
 
     try:
         llm = get_chat_model().bind(temperature=0.2)

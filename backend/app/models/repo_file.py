@@ -23,3 +23,4 @@ class RepoFile(Base):
     content: Mapped[str] = mapped_column(Text(), nullable=False)
     byte_size: Mapped[int] = mapped_column(Integer(), nullable=False)
     line_count: Mapped[int] = mapped_column(Integer(), nullable=False)
+    churn_count: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)

@@ -48,7 +48,9 @@ async def plan_node(state: DocsState) -> dict[str, Any]:
         if existing is not None:
             return {}
 
-        chapters = await plan_chapters(db, repo_id, repo.full_name)
+        chapters = await plan_chapters(
+            db, repo_id, repo.full_name, branch=repo.default_branch
+        )
         for planned in chapters:
             chapter = DocChapter(
                 repo_id=repo_id,
