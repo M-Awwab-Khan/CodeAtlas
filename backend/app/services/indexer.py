@@ -139,14 +139,24 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         await download_tarball(client, repo.full_name, repo.default_branch, tarball_path)
 
     extract_root = None
-    snapshot = Snapshot(
-        repo_id=repo_id,
-        commit_sha=head_sha,
-        parent_snapshot_id=None,
-        status="building",
-        trigger=trigger if changes is None else f"{trigger}+diff",
+    # I-11 idempotency: a repair at a head that already has a snapshot row
+    # reuses it (reset to building) instead of violating the per-commit
+    # uniqueness constraint.
+    snapshot = await db.scalar(
+        select(Snapshot).where(Snapshot.repo_id == repo_id, Snapshot.commit_sha == head_sha)
     )
-    db.add(snapshot)
+    if snapshot is None:
+        snapshot = Snapshot(
+            repo_id=repo_id,
+            commit_sha=head_sha,
+            parent_snapshot_id=None,
+            status="building",
+            trigger=trigger if changes is None else f"{trigger}+diff",
+        )
+        db.add(snapshot)
+    else:
+        snapshot.status = "building"
+        snapshot.trigger = trigger if changes is None else f"{trigger}+diff"
     await db.flush()
 
     try:

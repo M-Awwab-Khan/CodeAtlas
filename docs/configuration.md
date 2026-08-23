@@ -47,7 +47,7 @@ Embeddings are provider-pluggable behind `services/embeddings.py` via
 | `GEMINI_API_KEY`, `GEMINI_EMBEDDING_MODEL` | google-genai direct; retrieval task types used |
 | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` | Azure AI Foundry / OpenAI resource |
 | `AZURE_EMBEDDING_DEPLOYMENT` | the deployment **name** in AI Foundry |
-| `EMBEDDING_DIMENSIONS` | vector width; default 768 |
+| `EMBEDDING_DIMENSIONS` | vector width; default 1536 — migration 0006 widened the pgvector column destructively, so changing it requires a force rebuild per repository |
 
 The azure backend is LangChain's `AzureOpenAIEmbeddings`; `dimensions`
 truncates text-embedding-3-small (native 1536) to whatever

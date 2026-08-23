@@ -23,7 +23,7 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_embedding_model: str = "gemini-embedding-001"
-    embedding_dimensions: int = 768
+    embedding_dimensions: int = 1536
     gemini_chat_model: str = "gemini-3.6-flash"
 
     embedding_provider: str = "gemini"

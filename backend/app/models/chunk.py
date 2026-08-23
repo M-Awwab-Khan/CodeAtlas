@@ -56,7 +56,7 @@ class Chunk(Base):
     end_line: Mapped[int] = mapped_column(Integer(), nullable=False)
     content: Mapped[str] = mapped_column(Text(), nullable=False)
     embed_text: Mapped[str] = mapped_column(Text(), nullable=False)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(768))
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1536))
     first_seen_snapshot: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("snapshots.id"), nullable=False
     )

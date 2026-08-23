@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import CurrentUser, DBSession
+from app.core.config import settings
 from app.core.security import decode_access_token
 from app.schemas.repository import FileContent
 from app.schemas.search import SearchHit, SearchResponse
@@ -30,7 +31,7 @@ async def search_repository(
     try:
         query_vector = await client.embed_query(q)
     except Exception:
-        query_vector = [0.0] * 768
+        query_vector = [0.0] * settings.embedding_dimensions
 
     hits = await hybrid_search(db, repo_id, q, query_vector, limit=limit)
     return SearchResponse(
