@@ -36,19 +36,41 @@ work N times for N rapid pushes.
 
 ```
 push A ----+     cancel      push B ----+     cancel     90s quiet ->
-           |---(30s)--------|          |--(20s)----|            one index_repository()
+           |---(30s)--------|          |--(20s)----|            one sync enqueued
 ```
+
+## Fair queue across repositories (`services/sync/queue.py`)
+
+Enqueued work does not spawn unbounded tasks. A global `SyncQueue` with
+`sync_worker_count` workers (default 2) pulls from a FIFO pending deque that
+holds at most one entry per repository:
+
+- **Bounded concurrency** — at most N syncs run at once, however many repos
+  or pushes arrive together.
+- **Fairness** — pending entries are unique per repo, so a repository pushing
+  twenty times in a minute occupies one slot, not twenty; other repositories'
+  syncs interleave instead of starving behind it.
+- **Mid-sync arrivals are deferred, not dropped** (spec 7.3): a push landing
+  while its repo is mid-sync is remembered and re-enqueued when the running
+  pass finishes, so the follow-up diffs against the then-current indexed
+  commit.
+
+All trigger paths go through the queue: initial connect, manual re-sync,
+and debounced webhooks.
 
 ## Sync lifecycle
 
 | State transition | Who |
 |---|---|
-| queued -> syncing | `index_repository` acquires the per-repo lock |
+| queued -> syncing | worker picks the repo; indexer acquires per-repo lock |
 | syncing -> idle | docs generation finished (`_finish_sync`) |
+| syncing -> paused | post-sync cost gate found the monthly ceiling breached |
 | any -> failed | `_mark_failed` on unexpected error |
 
-The per-repository `asyncio.Lock` serializes syncs; a second trigger waits,
-then short-circuits on the same-head check.
+A paused repository stays fully readable; its pause reason is exposed on the
+repo detail API and rendered as an amber badge in the UI. The next billing
+period clears the pause automatically on the next trigger, and a manual
+`?force=true` repair bypasses it.
 
 ## Trigger sources
 
@@ -84,6 +106,7 @@ Given `(base_sha=indexed_commit_sha, head_sha)`:
 | Sync worker crashes mid-run | Snapshot stays building, startup reaper fails it | Yes — retry on next trigger |
 | Repository deleted upstream | Tarball/compare fetches fail, existing docs remain readable | Yes |
 | Same-head push | Skipped entirely | No |
+| Monthly cost ceiling breached | Repo transitions to `paused` with visible reason; next period auto-clears | Yes — amber badge + reason |
 
 The governing principle: degrade to **stale-but-correct**, never to
 fresh-but-wrong.

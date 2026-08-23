@@ -69,7 +69,9 @@ export function RepoDetailPage({ repoId }: { repoId: string }) {
               ? "bg-emerald-50 text-emerald-700"
               : data.sync_state === "failed"
                 ? "bg-red-50 text-red-700"
-                : "bg-sky-50 text-sky-700",
+                : data.sync_state === "paused"
+                  ? "bg-amber-50 text-amber-700"
+                  : "bg-sky-50 text-sky-700",
           )}
         >
           <span
@@ -79,11 +81,16 @@ export function RepoDetailPage({ repoId }: { repoId: string }) {
                 ? "bg-emerald-500"
                 : data.sync_state === "failed"
                   ? "bg-red-500"
-                  : "animate-pulse bg-sky-500",
+                  : data.sync_state === "paused"
+                    ? "bg-amber-500"
+                    : "animate-pulse bg-sky-500",
             )}
           />
           {data.sync_state}
         </span>
+        {data.sync_state === "paused" && data.pause_reason && (
+          <span className="text-xs text-amber-700">{data.pause_reason}</span>
+        )}
         {data.indexed_commit_sha && (
           <span className="font-mono text-xs text-slate-400">
             @ {data.indexed_commit_sha.slice(0, 10)}

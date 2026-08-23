@@ -18,6 +18,7 @@ const STATE_TONE: Record<string, string> = {
   queued: "bg-amber-100 text-amber-800",
   syncing: "bg-sky-100 text-sky-800",
   failed: "bg-red-100 text-red-700",
+  paused: "bg-orange-100 text-orange-800",
 }
 
 function StateBadge({ state }: { state: string }) {

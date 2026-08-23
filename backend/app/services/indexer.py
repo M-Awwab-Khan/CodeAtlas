@@ -89,9 +89,17 @@ async def _mark_failed(db: AsyncSession, repo_id: uuid.UUID, error: Exception) -
 
 
 async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None:
+    from app.services.usage import enforce_budget, maybe_unpause, record_usage
+
     repo = await db.get(Repository, repo_id)
     if repo is None or not repo.full_name:
         raise RuntimeError("repository not found")
+
+    if repo.sync_state == "paused" and trigger != "repair":
+        await maybe_unpause(db, repo)
+        await db.commit()
+        if repo.sync_state == "paused":
+            return
 
     await db.execute(
         update(Repository).where(Repository.id == repo_id).values(sync_state="syncing")
@@ -175,6 +183,14 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
         snapshot.chunks_reused = stats["chunks_reused"]
         snapshot.chunks_embedded = stats["chunks_embedded"]
 
+        await record_usage(
+            db,
+            repo_id,
+            "embed_batches",
+            -(-stats["chunks_embedded"] // settings.embed_batch_size),
+        )
+        await db.commit()
+
         await _refresh_symbols(
             db,
             repo_id,
@@ -187,12 +203,21 @@ async def _run_index(db: AsyncSession, repo_id: uuid.UUID, trigger: str) -> None
 
         from app.services.docs.graph import run_docs_generation
 
-        try:
-            await run_docs_generation(repo_id, snapshot.id, trigger)
-        except Exception:
-            await db.rollback()
+        if settings.docs_enabled:
+            try:
+                await run_docs_generation(repo_id, snapshot.id, trigger)
+            except Exception:
+                await db.rollback()
 
         await _finish_sync(db, repo_id)
+
+        # Cost gate for subsequent syncs (spec 13.2): the completed sync
+        # stays live and readable, but a breached ceiling pauses the repo
+        # with a visible reason instead of silently continuing.
+        fresh = await db.get(Repository, repo_id)
+        if fresh is not None:
+            await enforce_budget(db, fresh)
+            await db.commit()
     finally:
         if extract_root:
             shutil.rmtree(extract_root, ignore_errors=True)
@@ -585,6 +610,10 @@ async def _run_pending_docs_if_any(db: AsyncSession, repo_id: uuid.UUID, trigger
             .values(sync_state="idle", sync_error=None)
         )
         await db.commit()
+        return
+
+    if not settings.docs_enabled:
+        await _finish_sync(db, repo_id)
         return
 
     try:

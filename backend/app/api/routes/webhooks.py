@@ -11,10 +11,10 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from sqlalchemy import func as sa_func
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.core.db import session_factory
 from app.models import Repository, Snapshot
 from app.services.sync.scheduler import schedule_sync
+from app.services.usage import min_interval_for
 
 router = APIRouter(tags=["webhooks"])
 
@@ -94,13 +94,14 @@ async def github_webhook(
                 already_indexed += 1
                 continue
 
-            if settings.sync_min_interval_seconds > 0:
+            interval_seconds = min_interval_for(repo)
+            if interval_seconds > 0:
                 latest_started = await db.scalar(
                     select(sa_func.max(Snapshot.started_at)).where(Snapshot.repo_id == repo.id)
                 )
                 if latest_started is not None:
                     age = datetime.now(UTC) - latest_started
-                    interval = timedelta(seconds=settings.sync_min_interval_seconds)
+                    interval = timedelta(seconds=interval_seconds)
                     if age < interval:
                         remaining = int((interval - age).total_seconds())
                         repo.sync_state = "queued"

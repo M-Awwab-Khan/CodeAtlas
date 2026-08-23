@@ -57,7 +57,11 @@ async def collect_repo_shape(
     repo_id,
     full_name: str,
     branch: str = "main",
+    tier: str = "free",
 ) -> dict:
+    from app.services.usage import docs_file_cap_for
+
+    file_cap = docs_file_cap_for(tier)
     file_rows = (
         await db.execute(select(RepoFile.path).where(RepoFile.repo_id == repo_id))
     ).scalars()
@@ -95,7 +99,7 @@ async def collect_repo_shape(
 
     preliminary = await rank_files(db, repo_id, limit=40)
     churn_map = await refresh_churn(db, repo_id, full_name, branch, [f.path for f in preliminary])
-    ranked = await rank_files(db, repo_id, limit=30, churn_map=churn_map)
+    ranked = await rank_files(db, repo_id, limit=file_cap, churn_map=churn_map)
     top_files = [f.path for f in ranked]
 
     symbol_rows = (
@@ -152,7 +156,7 @@ def _default_plan(shape: dict) -> list[PlannedChapter]:
             ],
         ),
     ]
-    for index, path in enumerate(shape["important_files"][:10]):
+    for index, path in enumerate(shape["important_files"]):
         chapters.append(
             PlannedChapter(
                 f"files-{index}",
@@ -197,9 +201,9 @@ Rules:
 
 
 async def plan_chapters(
-    db: AsyncSession, repo_id, full_name: str, branch: str = "main"
+    db: AsyncSession, repo_id, full_name: str, branch: str = "main", tier: str = "free"
 ) -> list[PlannedChapter]:
-    shape = await collect_repo_shape(db, repo_id, full_name, branch=branch)
+    shape = await collect_repo_shape(db, repo_id, full_name, branch=branch, tier=tier)
 
     try:
         llm = get_chat_model().bind(temperature=0.2)

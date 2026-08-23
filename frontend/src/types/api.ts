@@ -27,6 +27,8 @@ export interface RepositoryStatus {
   head_commit_sha: string | null;
   current_sync: CurrentSyncProgress | null;
   last_sync_at: string | null;
+  tier: string;
+  pause_reason: string | null;
 }
 
 export interface SnapshotRead {

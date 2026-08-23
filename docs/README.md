@@ -61,10 +61,14 @@ Honest deviations from the spec, all deliberate:
 - Truncated GitHub compare results escalate to a full repair rebuild instead of
   falling back to a local shallow clone (no git binary dependency yet).
 - Renames are treated as delete-plus-add; vector reuse by content hash makes
-  this cheap for moved code.
+  this cheap for moved code (the benchmark's parity gate accounts for the
+  resulting path-header difference in embeddings).
 - Symbol reference resolution is naive name matching (spec section 4.3 calls
   it explicitly approximate); edges are retrieval hints, not call graphs.
 - Webhook delivery idempotency is an in-memory set; it does not survive
   process restarts.
 - Churn counts come from the per-file commits endpoint capped at 100, not a
   repo-wide commit window.
+- The CI retrieval benchmark runs on deterministic hash-based embeddings so it
+  is free and reproducible; it gates pipeline regressions, not absolute dense
+  retrieval quality of a real embedding model.

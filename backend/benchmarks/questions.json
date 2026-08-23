@@ -1,0 +1,16 @@
+{
+  "questions": [
+    {"q": "how does user login verify a password", "expect": ["auth/service.py"]},
+    {"q": "where are refresh tokens issued and exchanged", "expect": ["auth/service.py"]},
+    {"q": "user model dataclass with roles", "expect": ["auth/models.py"]},
+    {"q": "duplicate email protection when adding users", "expect": ["auth/models.py"]},
+    {"q": "charging a card with an idempotency key", "expect": ["payments/charge.py"]},
+    {"q": "refund handling for a charge", "expect": ["payments/charge.py"]},
+    {"q": "invoice generation from a settled charge with tax", "expect": ["payments/invoice.py"]},
+    {"q": "tf-idf inverted index scoring", "expect": ["search/indexer.py"]},
+    {"q": "ranking documents by cosine similarity query", "expect": ["search/indexer.py"]},
+    {"q": "slugify text into url safe strings", "expect": ["utils/text.py"]},
+    {"q": "truncating long text with ellipsis", "expect": ["utils/text.py"]},
+    {"q": "application entry point bootstrap wiring", "expect": ["main.py"]}
+  ]
+}

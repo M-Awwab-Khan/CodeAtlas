@@ -31,6 +31,6 @@ async def _debounced_run(key: str, delay: int) -> None:
         return
     _waiters.pop(key, None)
 
-    from app.services.indexer import index_repository
+    from app.services.sync.queue import sync_queue
 
-    await index_repository(uuid.UUID(key), "push")
+    sync_queue.enqueue(uuid.UUID(key), "webhook")

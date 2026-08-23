@@ -33,10 +33,21 @@ class Settings(BaseSettings):
 
     docs_retrieval_limit: int = 12
     docs_section_word_limit: int = 900
+    docs_enabled: bool = True
 
     sync_debounce_seconds: int = 90
     sync_min_interval_seconds: int = 0
     compare_api_file_cap: int = 300
+
+    sync_worker_count: int = 2
+
+    free_monthly_embed_batch_ceiling: int = 400
+    pro_monthly_embed_batch_ceiling: int = 5000
+    free_doc_section_ceiling: int = 150
+    pro_doc_section_ceiling: int = 3000
+    free_docs_file_cap: int = 10
+    pro_docs_file_cap: int = 30
+    free_sync_min_interval_seconds: int = 300
 
     workspace_dir: str = ".codeatlas-work"
     github_token: str = ""

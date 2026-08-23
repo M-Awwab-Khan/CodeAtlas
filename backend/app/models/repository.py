@@ -21,6 +21,8 @@ class Repository(TimestampMixin, Base):
     sync_state: Mapped[str] = mapped_column(Text(), nullable=False, default="idle")
     sync_error: Mapped[str | None] = mapped_column(Text())
     visibility: Mapped[str] = mapped_column(Text(), nullable=False, default="private")
+    tier: Mapped[str] = mapped_column(Text(), nullable=False, default="free")
+    pause_reason: Mapped[str | None] = mapped_column(Text())
 
     def __repr__(self) -> str:
         return f"<Repository {self.full_name} ({self.sync_state})>"

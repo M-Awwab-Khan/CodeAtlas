@@ -27,6 +27,8 @@ class RepositoryStatus(BaseModel):
     current_sync: CurrentSyncProgress | None = None
     last_sync_at: datetime | None = None
     webhook_secret: str | None = None
+    tier: str = "free"
+    pause_reason: str | None = None
 
     model_config = {"from_attributes": True}
 

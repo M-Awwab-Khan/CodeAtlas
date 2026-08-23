@@ -49,7 +49,11 @@ async def plan_node(state: DocsState) -> dict[str, Any]:
             return {}
 
         chapters = await plan_chapters(
-            db, repo_id, repo.full_name, branch=repo.default_branch
+            db,
+            repo_id,
+            repo.full_name,
+            branch=repo.default_branch,
+            tier=repo.tier,
         )
         for planned in chapters:
             chapter = DocChapter(
@@ -81,6 +85,8 @@ async def plan_node(state: DocsState) -> dict[str, Any]:
 
 
 async def generate_node(state: DocsState) -> dict[str, Any]:
+    from app.services.usage import record_usage
+
     repo_id = uuid.UUID(state["repo_id"])
     commit_sha = state["commit_sha"]
     targets = state.get("targets")
@@ -154,6 +160,7 @@ async def generate_node(state: DocsState) -> dict[str, Any]:
                 section.generated_at_commit = commit_sha
                 section.input_digest = digest
                 section.generator = f"codeatlas/{await _doc_model()}"
+                await record_usage(db, repo_id, "doc_sections", 1)
                 await db.commit()
                 generated += 1
             except Exception as error:

@@ -45,8 +45,40 @@ sections defer as stale instead of hanging).
 | Setting | Default | Effect |
 |---|---|---|
 | `SYNC_DEBOUNCE_SECONDS` | 90 | push-burst coalescing window |
-| `SYNC_MIN_INTERVAL_SECONDS` | 0 (off) | minimum spacing between sync starts per repo |
+| `SYNC_MIN_INTERVAL_SECONDS` | 0 (off) | global override; when 0, free-tier repos use the per-tier value below |
 | `COMPARE_API_FILE_CAP` | 300 | beyond this, diffs escalate to full rebuild |
+| `SYNC_WORKER_COUNT` | 2 | global fair-queue concurrency across repositories |
+
+### Cost tiers (`services/usage.py`, migration 0005)
+
+Repositories carry a `tier` (`free` default, `pro`) with monthly ceilings
+over usage counted in `repo_usage`:
+
+| Setting | Free | Pro |
+|---|---|---|
+| `*_MONTHLY_EMBED_BATCH_CEILING` | 400 batches (~40k texts) | 5000 |
+| `*_DOC_SECTION_CEILING` | 150 regenerated sections | 3000 |
+| `*_DOCS_FILE_CAP` (§8.3 file_reference budget) | 10 files | 30 |
+| min interval between syncs (§7.3) | 300 s | none |
+
+When a ceiling is breached, the repository transitions to **paused** with a
+user-visible reason — never silently. The next billing period clears it
+automatically; `?force=true` repair bypasses it once.
+
+### Benchmark harness (CI gate)
+
+```
+CODEATLAS_BENCHMARK=1 uv run pytest tests/test_benchmark_recall.py -q
+```
+
+Runs the real ingestion cascade against `benchmarks/fixture/` with
+deterministic hash-based fake embeddings and a local fake GitHub transport
+(no network), then asserts: recall@10 >= 0.85 over the labelled question set,
+recall preserved through simulated commits (edit/add/rename/add), incremental
+index parity with a fresh rebuild, tier pause/unpause flow, and same-head
+skip. GitHub Actions runs it on main when `BENCHMARK_DATABASE_URL` is set
+(`.github/workflows/ci.yml`); without that secret the step is skipped.
+Doc generation is disabled during benchmarks via the `docs_enabled` setting.
 
 ### Ingestion
 

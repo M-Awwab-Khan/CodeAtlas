@@ -1,4 +1,3 @@
-import asyncio
 import secrets
 import uuid
 
@@ -12,7 +11,7 @@ from app.schemas.repository import (
     RepositoryStatus,
     SnapshotRead,
 )
-from app.services.indexer import index_repository
+from app.services.sync.queue import sync_queue
 
 router = APIRouter(prefix="/repositories", tags=["repositories"])
 
@@ -48,7 +47,7 @@ async def connect_repository(
     await db.commit()
     await db.refresh(repo)
 
-    asyncio.create_task(index_repository(repo.id, "initial"))
+    sync_queue.enqueue(repo.id, "initial")
     return _to_status(repo)
 
 
@@ -120,7 +119,8 @@ async def trigger_sync(
     repo.sync_state = "queued"
     await db.commit()
     trigger = "repair" if force else "manual"
-    asyncio.create_task(index_repository(repo.id, trigger))
+
+    sync_queue.enqueue(repo.id, trigger)
     return {"state": "queued"}
 
 

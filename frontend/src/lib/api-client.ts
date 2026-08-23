@@ -96,6 +96,8 @@ export const api = {
         sync_error: string | null
         indexed_commit_sha: string | null
         current_sync: { stage: string; chunks_embedded: number; chunks_reused: number } | null
+        tier: string
+        pause_reason: string | null
       }>(`/repositories/${repoId}`)
     },
     remove(repoId: string) {
